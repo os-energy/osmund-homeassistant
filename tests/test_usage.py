@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import date, datetime, timedelta
 from typing import Any
 
@@ -9,15 +10,19 @@ import pytest
 from freezegun.api import FrozenDateTimeFactory
 from homeassistant.components.recorder import get_instance
 from homeassistant.components.recorder.statistics import statistics_during_period
+from homeassistant.const import STATE_UNAVAILABLE
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import entity_registry as er
+from osmund import API_BASE
 from pytest_homeassistant.common import MockConfigEntry, async_fire_time_changed
 from pytest_homeassistant.components.recorder.common import async_wait_recording_done
-from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker
+from pytest_homeassistant.test_util.aiohttp import AiohttpClientMocker, AiohttpClientMockResponse
+from yarl import URL
 
 from custom_components.osmund.const import DOMAIN, USAGE_CALLS_PER_UPDATE, USAGE_INTERVAL
 from custom_components.osmund.statistics import consumption_id, cost_id
 
-from .conftest import CPH, OPEN_ID, entry_data, fixture, hourly_kwh, mock_api
+from .conftest import CPH, JSON, OPEN_ID, FakeUsage, entry_data, fixture, hourly_kwh, mock_api
 
 DAY = date(2026, 11, 17)
 USAGE_ROUTES = ("/consumption", "/costs/rated", "/standby", "/api/v1/invoices")
@@ -54,6 +59,27 @@ async def rows(hass: HomeAssistant, statistic_id: str) -> list[dict[str, Any]]:
         {"state", "sum"},
     )
     return found.get(statistic_id, [])
+
+
+def serve(aioclient_mock: AiohttpClientMocker, path: str, answer: Callable[[URL], tuple[int, Any]]) -> None:
+    """Answer a route from `answer` at each call. Registered before mock_api, it comes first."""
+
+    async def respond(method: str, url: URL, data: Any) -> AiohttpClientMockResponse:
+        status, body = answer(url)
+        return AiohttpClientMockResponse(method, url, status=status, json=body, headers=JSON)
+
+    aioclient_mock.get(f"{API_BASE}{path}", side_effect=respond)
+
+
+def failing(handler: Callable[..., Any], when: Callable[[], bool]) -> Callable[..., Any]:
+    """A FakeUsage route that answers 500 while `when()` is true."""
+
+    async def respond(method: str, url: URL, data: Any) -> AiohttpClientMockResponse:
+        if when():
+            return AiohttpClientMockResponse(method, url, status=500, json=fixture("error_500"), headers=JSON)
+        return await handler(method, url, data)
+
+    return respond
 
 
 def usage_calls(aioclient_mock: AiohttpClientMocker) -> int:
@@ -235,6 +261,174 @@ async def test_a_failing_usage_read_never_takes_the_prices_down(
 
     assert entry.runtime_data.usage.last_update_success is False
     assert float(hass.states.get("sensor.hjem_electricity_price_now").state) == pytest.approx(1.10)
+
+
+async def test_an_invoice_paid_after_it_was_read_shows_as_paid(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, at_ten: FrozenDateTimeFactory
+) -> None:
+    listed, detail = fixture("invoices"), fixture("invoice")
+    for invoice in (listed["invoices"][0], detail):
+        invoice.update(outstanding=detail["total"]["incVat"], paid=False)
+    serve(aioclient_mock, "/api/v1/invoices/F1234", lambda _: (200, detail))
+    serve(aioclient_mock, "/api/v1/invoices", lambda _: (200, listed))
+    mock_api(aioclient_mock, today=DAY)
+    await setup(hass)
+    await next_hour(hass, at_ten, hours=6)
+    assert float(hass.states.get("sensor.osmund_outstanding").state) == pytest.approx(827.98)
+
+    # The customer pays: the list says so at the next read.
+    for invoice in (listed["invoices"][0], detail):
+        invoice.update(outstanding=0, paid=True)
+    await next_hour(hass, at_ten, hours=7)
+
+    assert float(hass.states.get("sensor.osmund_outstanding").state) == 0
+    latest = hass.states.get("sensor.osmund_latest_invoice")
+    assert latest.attributes["paid"] is True
+    # The lines are still the ones read the first time, and were not asked for again.
+    assert len(latest.attributes["lines"]) == len(detail["lines"])
+    assert len([c for c in aioclient_mock.mock_calls if c[1].path.endswith("/invoices/F1234")]) == 1
+
+
+async def test_a_new_customer_gets_the_cost_once_the_first_days_are_rated(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, at_ten: FrozenDateTimeFactory
+) -> None:
+    locations = fixture("locations")
+    locations["locations"][0]["ratedThrough"] = None
+    rated = FakeUsage(through=date(2025, 1, 1))
+    serve(aioclient_mock, "/api/v1/locations", lambda _: (200, locations))
+    aioclient_mock.get(f"{API_BASE}/api/v1/locations/{OPEN_ID}/costs/rated", side_effect=rated.rated)
+    mock_api(aioclient_mock, today=DAY)
+    await setup(hass)
+    await next_hour(hass, at_ten, hours=6)
+    assert await rows(hass, cost_id(OPEN_ID)) == []
+
+    # While nothing is rated, the cost is not asked for every hour.
+    def rated_calls() -> int:
+        return len([c for c in aioclient_mock.mock_calls if c[1].path.endswith("/costs/rated")])
+
+    before = rated_calls()
+    await next_hour(hass, at_ten, hours=4)
+    assert rated_calls() == before
+
+    # The first days are rated.
+    rated.through = date(2026, 11, 16)
+    locations["locations"][0]["ratedThrough"] = "2026-11-16"
+    await next_hour(hass, at_ten, hours=2)
+
+    days = {datetime.fromtimestamp(row["start"], CPH).date() for row in await rows(hass, cost_id(OPEN_ID))}
+    assert {date(2026, 11, d) for d in range(1, 17)} <= days
+    assert max(days) == date(2026, 11, 16)
+    assert float(hass.states.get("sensor.hjem_cost_this_month").state) > 0
+
+
+async def test_what_an_update_read_before_it_failed_is_kept(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, at_ten: FrozenDateTimeFactory
+) -> None:
+    fake = FakeUsage(through=date(2026, 11, 15))
+    aioclient_mock.get(
+        f"{API_BASE}/api/v1/locations/{OPEN_ID}/costs/rated", side_effect=failing(fake.rated, lambda: True)
+    )
+    mock_api(aioclient_mock, today=DAY)
+    entry = await setup(hass)
+
+    # The second hour reads the last consumption and the standby, then the cost fails.
+    await next_hour(hass, at_ten)
+
+    assert entry.runtime_data.usage.last_update_success is False
+    newest = max(fixture("standby")["months"], key=lambda m: m["month"])
+    assert float(hass.states.get("sensor.hjem_standby").state) == pytest.approx(newest["standbyKw"])
+
+
+async def test_this_months_cost_never_shows_last_months(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, freezer: FrozenDateTimeFactory
+) -> None:
+    freezer.move_to(datetime(2026, 11, 30, 10, 20, tzinfo=CPH))
+    broken = {"now": False}
+    # The first call of the first update in December is the day's standby.
+    serve(
+        aioclient_mock,
+        f"/api/v1/locations/{OPEN_ID}/standby",
+        lambda _: (500, fixture("error_500")) if broken["now"] else (200, fixture("standby")),
+    )
+    mock_api(aioclient_mock, today=date(2026, 11, 30))
+    await setup(hass)
+    await next_hour(hass, freezer, hours=6)
+    assert hass.states.get("sensor.hjem_cost_this_month").attributes["last_reset"].startswith("2026-11-01")
+
+    # The first update in December fails on its first call: November's total is not December's.
+    broken["now"] = True
+    await next_hour(hass, freezer, hours=8)
+    assert hass.states.get("sensor.hjem_cost_this_month").state == STATE_UNAVAILABLE
+
+    broken["now"] = False
+    await next_hour(hass, freezer)
+    state = hass.states.get("sensor.hjem_cost_this_month")
+    assert float(state.state) == 0
+    assert state.attributes["last_reset"] == "2026-12-01T00:00:00+01:00"
+
+
+async def test_a_new_invoice_without_its_lines_yet_does_not_fail_the_update(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, at_ten: FrozenDateTimeFactory
+) -> None:
+    lines = {"there": False}
+    detail = fixture("invoice")
+    serve(
+        aioclient_mock,
+        "/api/v1/invoices/F1234",
+        lambda _: (200, detail) if lines["there"] else (404, fixture("error_404")),
+    )
+    mock_api(aioclient_mock, today=DAY)
+    entry = await setup(hass)
+    await next_hour(hass, at_ten, hours=6)
+
+    assert entry.runtime_data.usage.last_update_success is True
+    latest = hass.states.get("sensor.osmund_latest_invoice")
+    assert float(latest.state) == pytest.approx(detail["total"]["incVat"])
+    assert latest.attributes["lines"] == []
+
+    # The lines are asked for again at the next read of the list.
+    lines["there"] = True
+    await next_hour(hass, at_ten, hours=7)
+    assert len(hass.states.get("sensor.osmund_latest_invoice").attributes["lines"]) == len(detail["lines"])
+
+
+async def test_invoices_are_not_asked_for_while_no_location_has_access(
+    hass: HomeAssistant, aioclient_mock: AiohttpClientMocker, at_ten: FrozenDateTimeFactory
+) -> None:
+    locations = fixture("locations")
+    for location in locations["locations"]:
+        location["apiAccess"] = "closed"
+    serve(aioclient_mock, "/api/v1/invoices", lambda _: (403, fixture("error_403")))
+    mock_api(aioclient_mock, today=DAY, locations=locations)
+    entry = await setup(hass)
+    await next_hour(hass, at_ten, hours=3)
+
+    assert entry.runtime_data.usage.last_update_success is True
+    assert len([c for c in aioclient_mock.mock_calls if c[1].path == "/api/v1/invoices"]) == 1
+    assert hass.states.get("sensor.osmund_outstanding").state == STATE_UNAVAILABLE
+
+
+async def test_the_statistics_are_imported_with_every_usage_sensor_disabled(
+    hass: HomeAssistant,
+    aioclient_mock: AiohttpClientMocker,
+    at_ten: FrozenDateTimeFactory,
+    entity_registry: er.EntityRegistry,
+) -> None:
+    mock_api(aioclient_mock, today=DAY)
+    await setup(hass)
+    for entity_id in (
+        "sensor.hjem_standby",
+        "sensor.hjem_cost_this_month",
+        "sensor.osmund_latest_invoice",
+        "sensor.osmund_outstanding",
+    ):
+        entity_registry.async_update_entity(entity_id, disabled_by=er.RegistryEntryDisabler.USER)
+    await hass.async_block_till_done()
+
+    await next_hour(hass, at_ten, hours=6)
+
+    # The year back is read in full, though no sensor shows it.
+    assert len(await rows(hass, consumption_id(OPEN_ID))) == 364 * 24
 
 
 def test_days_before_the_first_backfill_are_not_lost() -> None:

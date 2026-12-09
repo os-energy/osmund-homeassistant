@@ -37,6 +37,10 @@ async def async_setup_entry(hass: HomeAssistant, entry: OsmundConfigEntry) -> bo
     await prices.async_config_entry_first_refresh()
     usage = OsmundUsageCoordinator(hass, entry, client, prices)
     entry.runtime_data = OsmundRuntime(prices=prices, usage=usage)
+    # The usage coordinator imports the statistics for the Energy dashboard. A coordinator
+    # only updates while something listens, so it keeps one listener of its own for when
+    # every usage sensor is disabled.
+    entry.async_on_unload(usage.async_add_listener(lambda: None))
 
     # The price now changes on the quarter hour without a new call: tell the
     # sensors, and read nothing.

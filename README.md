@@ -13,7 +13,7 @@ One device per location your key can read. Amounts are in kroner with VAT.
 
 | Sensor | What it shows |
 | --- | --- |
-| Electricity price now | The price of the current hour, or quarter hour where your meter measures quarter hours, in kr/kWh. Its attributes hold today's and tomorrow's prices for a chart. |
+| Electricity price now | The price of the current hour, or quarter hour where your meter measures quarter hours and your key can read consumption, in kr/kWh. Its attributes hold today's and tomorrow's prices for a chart. |
 | Lowest electricity price today | The cheapest interval today, with its start and end. |
 | Highest electricity price today | The most expensive interval today, with its start and end. |
 | Cost this month | What this month's electricity has cost so far, with subscriptions. |

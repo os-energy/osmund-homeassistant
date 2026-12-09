@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta
 from typing import TYPE_CHECKING, override
 
@@ -17,6 +17,7 @@ from osmund import (
     OsmundAccessError,
     OsmundClient,
     OsmundError,
+    OsmundNotFoundError,
     OsmundScopeError,
     RatedMonth,
     StandbyMonth,
@@ -147,6 +148,11 @@ class OsmundUsageCoordinator(DataUpdateCoordinator[UsageData]):
         except OutOfCalls:
             LOGGER.debug("Used this hour's calls; the rest is read in the next update")
         except OsmundError as err:
+            # What this update read before the error is kept: its "read today" marks are set,
+            # so it would not be read again today. The sensors are told, also when the update
+            # before failed too, which Home Assistant does not tell them.
+            self.data = data
+            self.async_update_listeners()
             raise update_error(err) from err
         return data
 
@@ -213,8 +219,19 @@ class OsmundUsageCoordinator(DataUpdateCoordinator[UsageData]):
         refresh = self._cost_refreshed.get(location.id) != today
         newest = await statistics.last_start(self.hass, statistics.cost_id(location.id))
 
+        # The backfill never moves past last month: a day there can still be rated.
+        last_month = (today.replace(day=1) - timedelta(days=1)).replace(day=1)
         if newest is None:
             first = self._cost_next.get(location.id, today - timedelta(days=BACKFILL_DAYS))
+            # Nothing rated yet: after the backfill, ask again once a day, or when a day is rated.
+            rated_through = location.rated_through
+            if (
+                first >= last_month
+                and not refresh
+                and location.id in data.month_cost
+                and (rated_through is None or rated_through < last_month)
+            ):
+                return
         else:
             newest_day = newest.astimezone(CPH).date()
             moved = location.rated_through is not None and location.rated_through > newest_day
@@ -236,8 +253,9 @@ class OsmundUsageCoordinator(DataUpdateCoordinator[UsageData]):
                 points.extend(
                     (_midnight(day.day), day.inc_vat) for day in rated.days if day.inc_vat is not None
                 )
-                if newest is None and not points:
-                    self._cost_next[location.id] = date.fromisoformat(f"{month}-01") + timedelta(days=31)
+                month_start = date.fromisoformat(f"{month}-01")
+                if newest is None and not points and month_start < last_month:
+                    self._cost_next[location.id] = (month_start + timedelta(days=31)).replace(day=1)
             self._cost_refreshed[location.id] = today
         finally:
             if points:
@@ -270,11 +288,19 @@ class OsmundUsageCoordinator(DataUpdateCoordinator[UsageData]):
                 newest = invoices[0]
                 known = data.invoices[0] if data.invoices else None
                 if known is not None and known.invoice_no == newest.invoice_no and known.lines:
-                    invoices[0] = known
+                    # The list has what changes, such as paid and outstanding; the lines do not change.
+                    invoices[0] = replace(newest, lines=known.lines)
                 else:
                     self._call()
-                    invoices[0] = await self.client.invoice(newest.invoice_no)
-        except OsmundScopeError:
+                    try:
+                        invoices[0] = await self.client.invoice(newest.invoice_no)
+                    except OsmundNotFoundError:
+                        # The list can name an invoice before its lines exist: they are asked
+                        # for again at the next read of the list.
+                        LOGGER.debug("Invoice %s has no lines yet", newest.invoice_no)
+        except OsmundScopeError, OsmundAccessError:
+            # OsmundAccessError: no location has API access, so there are no invoices to
+            # read. A location that gains access reloads the entry, which asks again.
             self._refused.add(SCOPE_COSTS)
             return
         data.invoices = invoices

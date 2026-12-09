@@ -16,7 +16,16 @@ from homeassistant.components.sensor import (
 from homeassistant.const import EntityCategory, UnitOfEnergy, UnitOfPower
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
-from osmund import SCOPE_CONSUMPTION, SCOPE_COSTS, Amount, Invoice, Location, PriceDay, PriceInterval
+from osmund import (
+    SCOPE_CONSUMPTION,
+    SCOPE_COSTS,
+    Amount,
+    Invoice,
+    Location,
+    PriceDay,
+    PriceInterval,
+    RatedMonth,
+)
 
 from . import OsmundConfigEntry
 from .coordinator import OsmundCoordinator, danish_now
@@ -214,9 +223,19 @@ class OsmundValueSensor[CoordinatorT: OsmundCoordinator | OsmundUsageCoordinator
         return self.entity_description.reset_at(self.coordinator, self.owner_id)
 
 
-def _month_start(_c: Any, _o: str) -> datetime:
+def _this_month(usage: OsmundUsageCoordinator, location_id: str) -> RatedMonth | None:
+    """The rated month held, if it is this Danish month: after midnight on the 1st, last month's is not."""
+    rated = usage.data.month_cost.get(location_id)
     today = danish_now().date()
-    return datetime(today.year, today.month, 1, tzinfo=CPH)
+    return rated if rated is not None and rated.month == f"{today.year:04d}-{today.month:02d}" else None
+
+
+def _month_start(usage: OsmundUsageCoordinator, location_id: str) -> datetime | None:
+    rated = _this_month(usage, location_id)
+    if rated is None:
+        return None
+    year, month = (int(part) for part in rated.month.split("-"))
+    return datetime(year, month, 1, tzinfo=CPH)
 
 
 def _inc_vat(amount: Amount | None) -> float | None:
@@ -224,12 +243,12 @@ def _inc_vat(amount: Amount | None) -> float | None:
 
 
 def _month_cost(usage: OsmundUsageCoordinator, location_id: str) -> float | None:
-    rated = usage.data.month_cost.get(location_id)
+    rated = _this_month(usage, location_id)
     return _inc_vat(rated.total_with_subscriptions) if rated else None
 
 
 def _month_cost_attributes(usage: OsmundUsageCoordinator, location_id: str) -> dict[str, Any] | None:
-    rated = usage.data.month_cost.get(location_id)
+    rated = _this_month(usage, location_id)
     if rated is None:
         return None
     per_kwh = _inc_vat(rated.total)
