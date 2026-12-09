@@ -1,0 +1,85 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Forbind Osmund",
+        "description": "Opret en personlig nøgle på [Min side]({key_url}) under API-adgang, og indsæt den her. Nøglen kan kun læse. [Om Osmund API]({docs_url})",
+        "data": {
+          "api_key": "Nøgle"
+        },
+        "data_description": {
+          "api_key": "Den starter med osm_ og vises kun én gang på Min side."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Din Osmund-nøgle virker ikke længere",
+        "description": "Den kan være udløbet eller tilbagekaldt, eller den kan ikke læse priser. Opret en ny nøgle på [Min side]({key_url}), og indsæt den her.",
+        "data": {
+          "api_key": "Nøgle"
+        }
+      }
+    },
+    "error": {
+      "invalid_format": "Det er ikke en Osmund-nøgle: den starter med osm_.",
+      "invalid_auth": "Nøglen er ikke gyldig, er udløbet eller er tilbagekaldt.",
+      "missing_scope": "Nøglen kan ikke læse priser. Opret en ny nøgle på Min side.",
+      "no_access": "Ingen af dine adresser har API-adgang.",
+      "unavailable": "Osmund API'et har travlt lige nu. Prøv igen om et minut.",
+      "cannot_connect": "Kunne ikke få forbindelse til Osmund API'et.",
+      "unknown": "Der skete en uventet fejl."
+    },
+    "abort": {
+      "single_instance_allowed": "Osmund er allerede sat op. Én nøgle læser alle dine adresser.",
+      "reauth_successful": "Den nye nøgle virker.",
+      "wrong_account": "Nøglen hører til en anden Osmund-konto. Brug en nøgle fra den konto, du satte op."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "price_now": {
+        "name": "Elpris nu"
+      },
+      "price_lowest_today": {
+        "name": "Laveste elpris i dag"
+      },
+      "price_highest_today": {
+        "name": "Højeste elpris i dag"
+      },
+      "measured_through": {
+        "name": "Målt til"
+      },
+      "standby": {
+        "name": "Standbyforbrug"
+      },
+      "cost_this_month": {
+        "name": "Strøm denne måned"
+      },
+      "latest_invoice": {
+        "name": "Seneste faktura"
+      },
+      "outstanding": {
+        "name": "Udestående"
+      },
+      "key_expires": {
+        "name": "Nøglen udløber"
+      }
+    }
+  },
+  "exceptions": {
+    "api_error": {
+      "message": "Osmund API'et svarede med en fejl."
+    },
+    "cannot_connect": {
+      "message": "Kunne ikke få forbindelse til Osmund API'et."
+    },
+    "invalid_auth": {
+      "message": "Osmund-nøglen er ikke gyldig, er udløbet eller er tilbagekaldt."
+    },
+    "missing_scope": {
+      "message": "Osmund-nøglen kan ikke læse priser."
+    },
+    "unavailable": {
+      "message": "Osmund API'et har travlt lige nu."
+    }
+  }
+}

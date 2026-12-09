@@ -1,0 +1,16 @@
+{
+  "account": {
+    "id": "94d922d1-fcc9-5571-b97c-e7e7d1aca4c7"
+  },
+  "key": {
+    "expiresAt": "2027-11-16T09:12:00+01:00",
+    "name": "Mit script",
+    "prefix": "osm_4f9Kx2Qa",
+    "scopes": [
+      "prices:read",
+      "consumption:read",
+      "costs:read",
+      "labels:read"
+    ]
+  }
+}

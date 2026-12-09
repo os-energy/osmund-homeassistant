@@ -1,0 +1,17 @@
+{
+  "domain": "osmund",
+  "name": "Osmund",
+  "categories": ["energy.energy_prices", "energy.meters_monitoring"],
+  "codeowners": ["@maziarzamani"],
+  "config_flow": true,
+  "dependencies": [
+    "recorder"
+  ],
+  "documentation": "https://github.com/os-energy/osmund-homeassistant",
+  "integration_type": "service",
+  "iot_class": "cloud_polling",
+  "issue_tracker": "https://github.com/os-energy/osmund-homeassistant/issues",
+  "requirements": ["osmund==0.2.0"],
+  "single_config_entry": true,
+  "version": "0.1.0"
+}

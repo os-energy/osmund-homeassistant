@@ -1,0 +1,85 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "Connect Osmund",
+        "description": "Create a personal key on [My page]({key_url}) under API access, and paste it here. The key only reads. [About the Osmund API]({docs_url})",
+        "data": {
+          "api_key": "Key"
+        },
+        "data_description": {
+          "api_key": "It starts with osm_ and is shown only once on My page."
+        }
+      },
+      "reauth_confirm": {
+        "title": "Your Osmund key no longer works",
+        "description": "It may have expired or been revoked, or it cannot read prices. Create a new key on [My page]({key_url}), and paste it here.",
+        "data": {
+          "api_key": "Key"
+        }
+      }
+    },
+    "error": {
+      "invalid_format": "This is not an Osmund key: it starts with osm_.",
+      "invalid_auth": "The key is not valid, has expired or has been revoked.",
+      "missing_scope": "The key cannot read prices. Create a new key on My page.",
+      "no_access": "None of your locations has API access.",
+      "unavailable": "The Osmund API is busy right now. Try again in a minute.",
+      "cannot_connect": "Could not reach the Osmund API.",
+      "unknown": "Something unexpected went wrong."
+    },
+    "abort": {
+      "single_instance_allowed": "Osmund is already set up. A key reads every location you have.",
+      "reauth_successful": "The new key works.",
+      "wrong_account": "The key belongs to another Osmund account. Use a key from the account you set up."
+    }
+  },
+  "entity": {
+    "sensor": {
+      "price_now": {
+        "name": "Electricity price now"
+      },
+      "price_lowest_today": {
+        "name": "Lowest electricity price today"
+      },
+      "price_highest_today": {
+        "name": "Highest electricity price today"
+      },
+      "measured_through": {
+        "name": "Measured through"
+      },
+      "standby": {
+        "name": "Standby"
+      },
+      "cost_this_month": {
+        "name": "Cost this month"
+      },
+      "latest_invoice": {
+        "name": "Latest invoice"
+      },
+      "outstanding": {
+        "name": "Outstanding"
+      },
+      "key_expires": {
+        "name": "Key expires"
+      }
+    }
+  },
+  "exceptions": {
+    "api_error": {
+      "message": "The Osmund API answered with an error."
+    },
+    "cannot_connect": {
+      "message": "Could not reach the Osmund API."
+    },
+    "invalid_auth": {
+      "message": "The Osmund key is not valid, has expired or has been revoked."
+    },
+    "missing_scope": {
+      "message": "The Osmund key cannot read prices."
+    },
+    "unavailable": {
+      "message": "The Osmund API is busy right now."
+    }
+  }
+}

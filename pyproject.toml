@@ -1,0 +1,42 @@
+[project]
+name = "osmund-ha"
+version = "0.1.0"
+description = "Osmund for Home Assistant"
+requires-python = ">=3.14.2"
+dependencies = ["osmund==0.2.0"]
+
+[dependency-groups]
+dev = [
+    # Home Assistant's own test package, released with each Home Assistant
+    # version: upgrade the two together.
+    "pytest-homeassistant==2026.12.1",
+    "ruff>=0.14",
+]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+# Let Home Assistant install its httpx alias before respx is imported.
+addopts = "-p no:respx"
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.ruff]
+target-version = "py314"
+line-length = 110
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B", "SIM", "RUF", "ASYNC", "PL", "DTZ", "T20"]
+ignore = ["PLR2004", "PLR0913", "PLR0911"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["PLR0915"]
+"scripts/*" = ["T20"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["custom_components"]
+# The integration's folder is also called osmund; the library is not ours to sort with it.
+known-third-party = ["osmund"]
